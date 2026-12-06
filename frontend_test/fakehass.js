@@ -55,6 +55,7 @@ export function makeHass({ admin = true, lux = 3 } = {}) {
       if (msg.type === 'lovelace/config/save') { lovelace[msg.url_path] = msg.config; return null; }
       if (msg.type === 'lovelace/dashboards/list') return Object.keys(lovelace).map((k) => ({ url_path: k, title: k, mode: 'storage' }));
       if (msg.type === 'lovelace/dashboards/create') { lovelace[msg.url_path] = { views: [] }; return {}; }
+      if (msg.type === 'history/history_during_period') { const st = Date.parse(msg.start_time); const n = Math.floor((now - st) / 3600e3); return { [msg.entity_ids[0]]: Array.from({ length: n + 1 }, (_, i) => ({ s: i < 8 ? 'fog' : 'cloudy', a: { temperature: -1 + i * 0.25 }, lu: (st + i * 3600e3) / 1000 })) }; }
       if (msg.type === 'todo/item/list') {
         if (msg.entity_id === 'todo.my_tasks') return { items: [{ uid: 't1', summary: 'Wäsche waschen', status: 'needs_action' }, { uid: 't2', summary: 'Wäsche aufhängen', status: 'needs_action', due: '2026-11-26' }, { uid: 't3', summary: 'Abspülen', status: 'needs_action', due: '2099-01-02' }, { uid: 't4', summary: 'den Müll rausbringen', status: 'needs_action', due: '2022-08-05' }] };
         if (msg.entity_id === 'todo.liste2') return { items: [{ uid: 'u1', summary: 'Klaus B-Day', status: 'needs_action', due: '2026-11-23' }] };
@@ -92,7 +93,7 @@ export function makeHass({ admin = true, lux = 3 } = {}) {
     },
     fetchWithAuth: async () => ({ ok: true, json: async () => ({ id: 'img1' }) }),
     formatEntityState: (st) => st.state + (st.attributes.unit_of_measurement ? ' ' + st.attributes.unit_of_measurement : ''),
-    connection: { subscribeMessage: (cb, msg) => { setTimeout(() => cb({ forecast: Array.from({ length: 20 }, (_, i) => ({ datetime: new Date(Math.ceil(now / 3600e3) * 3600e3 + i * 3600e3).toISOString(), condition: 'partlycloudy', temperature: 4 - i * 0.3, precipitation: 0 })) }), 10); return Promise.resolve(() => {}); } },
+    connection: { subscribeMessage: (cb, msg) => { setTimeout(() => cb({ forecast: msg.forecast_type === 'daily' ? [0, 1, 2].map((i) => ({ datetime: new Date(new Date(now).setHours(12, 0, 0, 0) + i * 864e5).toISOString(), condition: 'cloudy', temperature: 5 - i, templow: -2 - i, precipitation: 1.2 })) : Array.from({ length: 48 }, (_, i) => { const h = i + 1; return { datetime: new Date(Math.ceil(now / 3600e3) * 3600e3 + i * 3600e3).toISOString(), condition: h > 10 && h < 15 ? 'rainy' : 'partlycloudy', temperature: Math.round((2 + 3 * Math.sin(i / 4)) * 10) / 10, precipitation: h > 10 && h < 15 ? 0.4 : 0 }; }) }), 10); return Promise.resolve(() => {}); } },
   };
   return hass;
 }
