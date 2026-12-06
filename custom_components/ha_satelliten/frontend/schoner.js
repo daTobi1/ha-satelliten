@@ -198,6 +198,21 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
 .hgrid.dense .hcol .h{font-size:14px}
 .hgrid.dense .hcol .t{font-size:19px}
 .hgrid.dense .hcol .mm{font-size:13px;white-space:nowrap}
+.hours.days{gap:12px;padding:18px 20px}
+.dayrow{display:flex;flex-direction:column;gap:4px}
+.drh{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.drh .mx{font-size:15px;color:#c6cfe0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.drh .mx b{font-weight:500;color:#fff}
+.drh .up{color:#ffb070}.drh .lo{color:#7fb2ff}
+.dsep{border-top:1px solid #2c3550}
+.dgrid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));text-align:center}
+.dc{display:flex;flex-direction:column;align-items:center;gap:1px;padding:4px 0;border-radius:10px}
+.dc .h{font-size:13px;color:#c6cfe0}
+.dc .t{font-size:18px;font-weight:500}
+.dc .mm{font-size:12px;color:#9cc4ff;height:15px;white-space:nowrap}
+.dc.past{opacity:.42}
+.dc.now{background:rgba(255,207,112,.1);box-shadow:inset 0 0 0 1.5px #ffcf70}
+.dc.now .h{color:#ffcf70}
 .hcol .h.day{color:#ffcf70}
 .hcol{display:flex;flex-direction:column;gap:6px;align-items:center}
 .hcol .h{font-size:15px;color:#c6cfe0}
@@ -401,9 +416,10 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
     <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM3 11h7M10 4v9M14 20v-6h7"/></svg>
     <span>Grundriss</span>
    </button>
-   <button class="hours" id="hours" type="button" aria-label="Wetter öffnen">
-    <div class="lbl" id="hlbl">Die nächsten Stunden</div>
-    <div class="hgrid" id="hgrid"></div>
+   <button class="hours days" id="hours" type="button" aria-label="Wetter öffnen">
+    <div class="dayrow" id="hday0"></div>
+    <div class="dsep"></div>
+    <div class="dayrow" id="hday1"></div>
     <div class="note" id="hnote"></div>
    </button>
    <div class="panel" id="panel">
@@ -564,7 +580,9 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       };
       this._subFailed = false;
       this._unsubH = sub('hourly', (m) => { this._hourlyAt = Date.now(); this._hourly = (m && m.forecast) || []; this._renderHours(); this._renderWeather(); });
-      this._unsubD = sub('daily', (m) => { this._daily = (m && m.forecast) || []; this._renderPlan(); });
+      this._unsubD = sub('daily', (m) => { this._daily = (m && m.forecast) || []; this._renderPlan(); this._renderHours(); });
+      this._hist = null; this._histAt = 0;
+      this._loadHistory();
       this._loadCalendar();
     }
 
@@ -640,6 +658,27 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       this._liveAt = 0;
       this._renderLive();
       this._checkForecast();
+      const day = now.toDateString();
+      if (this._hass && (day !== this._histDay || Date.now() - (this._histAt || 0) > 30 * 60 * 1000)) this._loadHistory();
+    }
+
+    /* Gemessene Werte des heutigen Tages (Verlauf der Wetter-Entität) für die schon vergangenen Stunden. */
+    async _loadHistory() {
+      const hass = this._hass, id = this._cfg.weather;
+      if (!hass || !id || !this.isConnected || this._histBusy) return;
+      this._histBusy = true;
+      this._histAt = Date.now();
+      const start = new Date(); start.setHours(0, 0, 0, 0);
+      this._histDay = start.toDateString();
+      try {
+        const r = await hass.callWS({ type: 'history/history_during_period', start_time: start.toISOString(), end_time: new Date().toISOString(), entity_ids: [id], include_start_time_state: true, significant_changes_only: false, minimal_response: false, no_attributes: false });
+        const list = (r && r[id]) || [];
+        this._hist = list.map((x) => ({ t: Number(x.lu != null ? x.lu : x.lc) * 1000, s: x.s, temp: Number(x.a && x.a.temperature) }))
+          .filter((x) => !isNaN(x.t) && x.s !== 'unavailable' && x.s !== 'unknown').sort((a, b) => a.t - b.t);
+      } catch (e) { this._hist = this._hist || []; }
+      this._histBusy = false;
+      this._hSig = null;
+      this._renderHours();
     }
 
     /*
@@ -745,23 +784,73 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         .map((x) => ({ hour: x.d.getHours(), temp: x.f.temperature, mm: Number(x.f.precipitation) || 0, kind: KIND[x.f.condition] || 'cloud', cond: LABEL[x.f.condition] || '' }));
     }
 
+    /*
+     * Vorhersage-Kasten: der ganze heutige und der ganze morgige Tag in 2-Stunden-Schritten.
+     * Je Feld Wetter und Temperatur zur vollen Stunde, Niederschlag über beide Stunden. Vergangene
+     * Stunden kommen aus dem Verlauf (ohne Niederschlag) und sind blass; das laufende Feld ist gelb umrandet.
+     */
     _renderHours() {
       if (!this.$) return;
-      const next = this._nextHours();
-      const sig = JSON.stringify(next);
+      const now = new Date(), nowT = now.getTime();
+      const key = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+      const fc = new Map();
+      for (const f of this._hourly || []) {
+        const d = new Date(f.datetime);
+        if (!isNaN(d)) fc.set(key(d), { temp: Number(f.temperature), cond: f.condition, mm: Number(f.precipitation) || 0 });
+      }
+      const hist = this._hist || [];
+      const past = (d) => {
+        if (d.getTime() > nowT || !hist.length) return null;
+        const at = Math.min(d.getTime() + 30 * 60000, nowT);
+        let h = null;
+        for (const x of hist) { if (x.t <= at) h = x; else break; }
+        h = h || hist[0];
+        return { temp: h.temp, cond: h.s, mm: null };
+      };
+      const at = (d) => fc.get(key(d)) || past(d);
+      const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const days = [0, 1].map((n) => {
+        const day = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + n);
+        const cells = [];
+        for (let h = 0; h < 24; h += 2) {
+          const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h);
+          const d2 = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h + 1);
+          const v = at(d) || at(d2);
+          const f1 = fc.get(key(d)), f2 = fc.get(key(d2));
+          const mm = f1 || f2 ? (f1 ? f1.mm : 0) + (f2 ? f2.mm : 0) : null;
+          const end = d.getTime() + 2 * 3600000;
+          cells.push({ h, temp: v ? v.temp : NaN, kind: v ? KIND[v.cond] || 'cloud' : null, mm, st: end <= nowT ? 'past' : d.getTime() <= nowT ? 'now' : '' });
+        }
+        const temps = [];
+        let rain = 0, rainKnown = false;
+        for (let h = 0; h < 24; h++) {
+          const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h);
+          const v = at(d);
+          if (v && !isNaN(v.temp)) temps.push(v.temp);
+          const f = fc.get(key(d));
+          if (f) { rain += f.mm; rainKnown = true; }
+        }
+        let hi = temps.length ? Math.max(...temps) : NaN, lo = temps.length ? Math.min(...temps) : NaN;
+        const dly = (this._daily || []).find((f) => { const x = new Date(f.datetime); return !isNaN(x) && sameDay(x, day); });
+        if (isNaN(hi) && dly) { hi = Number(dly.temperature); lo = Number(dly.templow); }
+        return { n, day, cells, hi, lo, rain, rainKnown };
+      });
+      const any = days.some((d) => d.cells.some((c) => c.kind));
+      const sig = JSON.stringify(days.map((d) => [d.cells, d.hi, d.lo, d.rain])) + this._isDark(0) + t0.getDate();
       if (sig === this._hSig) return;
       this._hSig = sig;
-      if (!next.length) { this.$.hgrid.innerHTML = ''; this.$.hnote.textContent = 'Vorhersage wird geladen …'; return; }
-      // more than 8 hours: two rows, smaller cells; midnight is marked so the next day stands out
-      const dense = next.length > 8;
-      const cols = dense ? Math.ceil(next.length / 2) : next.length;
-      this.$.hgrid.classList.toggle('dense', dense);
-      this.$.hgrid.style.setProperty('--hcols', String(cols));
-      this.$.hlbl.textContent = `Die nächsten ${next.length} Stunden`;
-      this.$.hgrid.innerHTML = next.map((x, i) => `<div class="hcol"><div class="h${x.hour === 0 && i > 0 ? ' day' : ''}">${x.hour} Uhr</div>${iconSvg(x.kind, this._isDark(x.hour), dense ? 32 : 44)}<div class="t">${isNaN(Number(x.temp)) ? '–' : Math.round(x.temp) + '°'}</div><div class="mm${x.mm > 0 ? ' wet' : ''}">${num(x.mm)} mm</div></div>`).join('');
-      const total = next.reduce((a, b) => a + b.mm, 0);
+      if (!any) { this.$.hday0.innerHTML = this.$.hday1.innerHTML = ''; this.$.hnote.style.display = ''; this.$.hnote.textContent = 'Vorhersage wird geladen …'; return; }
+      this.$.hnote.style.display = 'none';
+      const deg = (v) => (isNaN(v) ? '–' : Math.round(v) + '°').replace('-', '−');
+      days.forEach((x) => {
+        const wd = x.day.toLocaleDateString('de-DE', { weekday: 'long' });
+        let rainTxt = '';
+        if (x.rainKnown) rainTxt = x.n === 0 ? (x.rain > 0.05 ? ` · noch ${num(x.rain)} mm` : '') : x.rain > 0.05 ? ` · ${num(x.rain)} mm` : ' · trocken';
+        const mx = isNaN(x.hi) ? '' : `<span class="up">↑</span><b>${deg(x.hi)}</b> <span class="lo">↓</span><b>${deg(x.lo)}</b>${rainTxt}`;
+        const cells = x.cells.map((c) => `<div class="dc${c.st ? ' ' + c.st : ''}"><div class="h">${c.h}</div>${c.kind ? iconSvg(c.kind, this._isDark(c.h), 28) : '<svg width="28" height="28"></svg>'}<div class="t">${deg(c.temp)}</div><div class="mm">${c.mm > 0.05 ? num(c.mm) : ''}</div></div>`).join('');
+        this.$['hday' + x.n].innerHTML = `<div class="drh"><div class="lbl">${x.n === 0 ? 'Heute' : 'Morgen'} · ${esc(wd)}</div><div class="mx">${mx}</div></div><div class="dgrid">${cells}</div>`;
+      });
       requestAnimationFrame(() => this._placeMoon());
-      this.$.hnote.textContent = total > 0 ? `Zusammen ${num(total)} mm Niederschlag bis ${next[next.length - 1].hour} Uhr` : `Kein Niederschlag bis ${next[next.length - 1].hour} Uhr`;
     }
 
     _renderPlan() {

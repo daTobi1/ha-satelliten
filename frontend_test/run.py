@@ -99,6 +99,16 @@ async def main():
         await pg.set_viewport_size({'width': 1280, 'height': 800})
         await pg.goto(B + '/x?w=schoner'); await pg.wait_for_function('window.ready'); await pg.wait_for_timeout(1200)
         sc = pg.locator('satelliten-schoner-card')
+        # Vorhersage: heute und morgen ganz, je 12 Felder; vorbei = blass, laufendes Feld markiert
+        dc = await sc.locator('#hours .dc').evaluate_all("els => els.map(e => [e.querySelector('.h').textContent, e.className, e.querySelector('.t').textContent, e.querySelector('.mm').textContent])")
+        print('vorhersage', dc)
+        assert len(dc) == 24 and dc[0][0] == '0' and dc[11][0] == '22' and dc[12][0] == '0', dc
+        assert sum('now' in c[1] for c in dc) == 1 and all('past' not in c[1] for c in dc[12:]), dc
+        assert all(c[2] != '–' for c in dc), dc
+        heads = await sc.locator('#hours .drh').evaluate_all("els => els.map(e => e.textContent)")
+        print('köpfe', heads); assert heads[0].startswith('Heute') and heads[1].startswith('Morgen') and '↑' in heads[1] and '↓' in heads[1], heads
+        bb = await sc.locator('#hours').bounding_box(); await pg.screenshot(path='shots/schoner-vorhersage.png', clip={'x': bb['x'] - 6, 'y': bb['y'] - 6, 'width': bb['width'] + 12, 'height': bb['height'] + 12})
+        await pg.screenshot(path='shots/schoner-ganz.png')
         await sc.locator('#bright').click(force=True); await pg.wait_for_timeout(300)
         await pg.screenshot(path='shots/schoner-helligkeit.png')
         await sc.locator('#bauto').click(force=True); await pg.wait_for_timeout(300)
