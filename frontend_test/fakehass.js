@@ -82,6 +82,7 @@ export function makeHass({ admin = true, lux = 3 } = {}) {
           { summary: 'Paket abholen', start: { dateTime: at(1, 12) }, end: { dateTime: at(1, 12, 30) } },
           { summary: 'Volleyball', start: { dateTime: at(1, 20, 30) }, end: { dateTime: at(1, 22) } },
           { summary: 'Kinderarzt', start: { dateTime: at(3, 9, 30) }, end: { dateTime: at(3, 10) } },
+          { summary: 'Eingewöhnung', start: { dateTime: at(0, 23, 57) }, end: { dateTime: at(2, 10, 30) } },   // über mehrere Tage
         ],
         'calendar.tobi': [
           { summary: 'Zahnarzt', start: { dateTime: at(0, 23, 55) }, end: { dateTime: at(0, 23, 58) } },
