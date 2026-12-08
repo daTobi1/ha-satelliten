@@ -860,20 +860,27 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       const all = this._events || [];
       const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const today = all.filter((e) => e.start < tomorrow && e.end > dayStart && (e.allDay ? e.start <= dayStart : sameDay(e.start, now) || e.end > now));
-      const tomo = all.filter((e) => (e.allDay ? e.start <= tomorrow && e.end > tomorrow : sameDay(e.start, tomorrow)));
+      // mehrtägige Termine mit Uhrzeit zählen an jedem ihrer Tage, nicht nur am ersten
+      const tomo = all.filter((e) => onDay(e, tomorrow));
+      // Ende als Uhrzeit, an einem anderen Tag mit Wochentag („Fr 10:30“)
+      const until = (e, ref) => (sameDay(e.end, ref) ? '' : WD[(e.end.getDay() + 6) % 7] + ' ') + hm(e.end);
       const isPast = (e) => !e.allDay && e.end <= now;
       const open = today.filter((e) => !e.allDay && !isPast(e));
       const evening = now.getHours() >= 17 || (now.getHours() >= 12 && this._hasCal && open.length === 0);
       const nextEv = open[0];
-      const row = (e, cls, sub) => `<div class="ev ${cls}${e.color ? ' col' : ''}"${tint(e.color)}><div class="tm">${e.allDay ? 'ganztg.' : hm(e.start)}</div><div class="dot"></div><div class="tx"><div class="tt">${esc(e.title)}</div>${sub ? `<div class="sb">${esc(sub)}</div>` : ''}</div></div>`;
+      const row = (e, cls, sub, day = dayStart) => `<div class="ev ${cls}${e.color ? ' col' : ''}"${tint(e.color)}><div class="tm">${e.allDay ? 'ganztg.' : e.start < day ? 'läuft' : hm(e.start)}</div><div class="dot"></div><div class="tx"><div class="tt">${esc(e.title)}</div>${sub ? `<div class="sb">${esc(sub)}</div>` : ''}</div></div>`;
       const inTxt = (e) => {
-        if (e.start <= now) return 'läuft bis ' + hm(e.end);
+        if (e.start <= now) return 'läuft bis ' + until(e, now);
         const diff = Math.round((e.start - now) / 60000);
         return diff < 60 ? `in ${diff} Min.` : `in ${Math.floor(diff / 60)} Std. ${diff % 60} Min.`;
       };
-      let list = today;
-      if (evening) list = today.filter((e) => !isPast(e));
       const max = evening ? 3 : 6;
+      // Vergangene bleiben durchgestrichen stehen; ist es zu voll, fallen zuerst die ältesten vergangenen weg
+      let list = today;
+      if (list.length > max) {
+        const old = today.filter(isPast).slice(0, list.length - max);
+        list = today.filter((e) => !old.includes(e));
+      }
       const shown = list.slice(0, max);
       let html = shown.map((e) => {
         if (e === nextEv) return row(e, 'next', inTxt(e) + (e.where ? ' · ' + e.where : ''));
@@ -890,6 +897,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       const dly = (this._daily || []).find((f) => { const d = new Date(f.datetime); return !isNaN(d) && sameDay(d, tomorrow); });
       const wTom = dly ? `${isNaN(Number(dly.temperature)) ? '' : Math.round(dly.temperature) + '°, '}${LABEL[dly.condition] || ''}` : '';
       const wd = tomorrow.toLocaleDateString('de-DE', { weekday: 'long' });
+      const tomSub = (e, rest) => [!e.allDay && e.start < tomorrow ? 'bis ' + until(e, tomorrow) : '', rest].filter(Boolean).join(' · ');
       let th = '';
       const canOpen = !!this._hasCal && tomo.length > 0;
       if (!canOpen) this._tomoOpen = false;
@@ -898,16 +906,16 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         // aufgeklappt: „Morgen“ nimmt den Platz von „Heute“ ein und zeigt alle Termine
         const maxT = 7;
         th = `<div class="th"><div class="tt1">Morgen</div><div class="ts">${esc(wd)}${wTom ? ' · ' + esc(wTom) : ''}</div>${chev(false)}</div>`
-          + `<div class="list" style="gap:10px">${tomo.slice(0, maxT).map((e) => row(e, 'tom', e.where || '')).join('')}</div>`
+          + `<div class="list" style="gap:10px">${tomo.slice(0, maxT).map((e) => row(e, 'tom', tomSub(e, e.where), tomorrow)).join('')}</div>`
           + (tomo.length > maxT ? `<div class="note">+ ${tomo.length - maxT} weitere</div>` : '');
       } else if (evening) {
         th = `<div class="th"><div class="tt1">Morgen</div><div class="ts">${esc(wd)}${wTom ? ' · ' + esc(wTom) : ''}</div>${tomo.length > 4 ? chev(true) : ''}</div>`;
-        if (this._hasCal) th += tomo.length ? `<div class="list" style="gap:10px">${tomo.slice(0, 4).map((e) => row(e, 'tom', '')).join('')}</div>${tomo.length > 4 ? `<div class="note">+ ${tomo.length - 4} weitere</div>` : ''}` : '<div class="line">Keine Termine.</div>';
+        if (this._hasCal) th += tomo.length ? `<div class="list" style="gap:10px">${tomo.slice(0, 4).map((e) => row(e, 'tom', tomSub(e, ''), tomorrow)).join('')}</div>${tomo.length > 4 ? `<div class="note">+ ${tomo.length - 4} weitere</div>` : ''}` : '<div class="line">Keine Termine.</div>';
       } else {
-        const first = tomo.find((e) => !e.allDay) || tomo[0];
+        const first = tomo.find((e) => !e.allDay && e.start >= tomorrow) || tomo.find((e) => !e.allDay) || tomo[0];
         const parts = [];
         if (this._hasCal) parts.push(tomo.length ? `${tomo.length} ${tomo.length === 1 ? 'Termin' : 'Termine'}` : 'keine Termine');
-        if (first) parts.push(first.allDay ? first.title : `erster um ${hm(first.start)} ${first.title}`);
+        if (first) parts.push(first.allDay ? first.title : first.start < tomorrow ? `${first.title} bis ${until(first, tomorrow)}` : `erster um ${hm(first.start)} ${first.title}`);
         if (wTom) parts.push(wTom);
         th = `<div class="lblrow"><div class="lbl">Morgen · ${esc(wd)}</div>${canOpen ? chev(true) : ''}</div><div class="line">${esc(parts.join(' · '))}</div>`;
       }

@@ -121,6 +121,15 @@ async def main():
         col = {r[0]: r[2] for r in rows}
         assert col['Volleyballtraining'] == 'rgb(76, 175, 80)' and col['Zahnarzt'] == 'rgb(30, 102, 216)' and col['Feiertag'] == '', rows
         await pg.screenshot(path='shots/schoner-termine.png')
+        assert all(('done' in r[1]) == (r[0] == 'Frühstück bei Oma') for r in await sc.locator('#today .ev').evaluate_all("els => els.map(e => [e.querySelector('.tt').textContent, e.className])")), 'nur vergangene durchgestrichen'
+        # Mehrtägiger Termin mit Uhrzeit erscheint auch morgen, mit Ende samt Wochentag
+        await sc.locator('#tomo').click(force=True); await pg.wait_for_timeout(300)
+        trows = await sc.locator('#tomo .ev').evaluate_all("els => els.map(e => [e.querySelector('.tm').textContent, e.querySelector('.tt').textContent, (e.querySelector('.sb') || {}).textContent || ''])")
+        print('morgen', trows)
+        ein = [r for r in trows if r[1] == 'Eingewöhnung']
+        assert ein and ein[0][0] == 'läuft' and ein[0][2].startswith('bis ') and ein[0][2].endswith(' 10:30'), trows
+        await pg.screenshot(path='shots/schoner-morgen.png')
+        await sc.locator('#tomo').click(force=True); await pg.wait_for_timeout(300)
         await sc.locator('#bkal').click(force=True); await pg.wait_for_timeout(500)
         assert await sc.locator('#kal').evaluate("e => e.classList.contains('open')")
         cells = await sc.locator('#kgrid .kd').count()
@@ -128,7 +137,7 @@ async def main():
         today = await sc.locator('#kgrid .kd.today .kc').evaluate_all("els => els.map(e => [e.textContent, e.style.background])")
         print('heute', today)
         assert ['Feiertag', ''] in today and any(t[1] == 'rgb(76, 175, 80)' for t in today), today   # mehr als Platz ist: '+ n weitere'
-        assert await sc.locator('#klist .ke').count() == 4
+        assert await sc.locator('#klist .ke').count() == 5
         assert await sc.locator('#kleg span').count() == 2
         await pg.screenshot(path='shots/schoner-kalender.png')
         title = await sc.locator('#ktitle').text_content()
