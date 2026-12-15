@@ -49,7 +49,7 @@ class MeshConnection(
     private enum class State { NEW, CONNECTING, PAIRING, PAIRED, CLOSED }
 
     private class Op(val name: String, val start: () -> Boolean)
-    class Cmd(val dest: Int, val command: Int, val data: ByteArray, val coalesce: Boolean)
+    class Cmd(val dest: Int, val command: Int, val data: ByteArray, val coalesce: Boolean, val quiet: Boolean = false)
 
     private val random = SecureRandom()
     private var state = State.NEW
@@ -261,10 +261,11 @@ class MeshConnection(
     /**
      * Queue a command. With [coalesce] an already queued command with the same
      * destination and command code is replaced (used for sliders / music mode).
+     * [quiet] commands (the status poll every 15 s) are only logged with the debug log on.
      */
-    fun send(dest: Int, command: Int, data: ByteArray, coalesce: Boolean = false) {
+    fun send(dest: Int, command: Int, data: ByteArray, coalesce: Boolean = false, quiet: Boolean = false) {
         if (state == State.CLOSED) return
-        val cmd = Cmd(dest, command, data, coalesce)
+        val cmd = Cmd(dest, command, data, coalesce, quiet)
         if (coalesce) {
             val idx = commands.indexOfFirst { it.coalesce && it.dest == dest && it.command == command }
             if (idx >= 0) { commands[idx] = cmd; return }
@@ -295,7 +296,7 @@ class MeshConnection(
         val seq = ByteArray(3).also { random.nextBytes(it) }
         val pkt = MeshCrypto.makeCommandPacket(key, mac, cmd.dest, cmd.command, cmd.data, seq)
         lastCommandAt = SystemClock.elapsedRealtime()
-        if (!cmd.coalesce || BridgeLog.verbose) {
+        if ((!cmd.coalesce && !cmd.quiet) || BridgeLog.verbose) {
             BridgeLog.i("TX %02x an %d via %s: %s".format(cmd.command, cmd.dest, mac.takeLast(5), MeshCrypto.hex(cmd.data)))
         }
         write(char, pkt, "cmd-%02x".format(cmd.command))

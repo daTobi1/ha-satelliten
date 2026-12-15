@@ -129,6 +129,10 @@ class MqttBridge(
     private val urlTopic = "$bTopic/url"
     private val batteryTopic = "$bTopic/battery"
     private val chargingTopic = "$bTopic/charging"
+    private val batteryCurrentTopic = "$bTopic/battery_current"
+    private val batteryVoltageTopic = "$bTopic/battery_voltage"
+    private val batteryTempTopic = "$bTopic/battery_temperature"
+    private val ramFreeTopic = "$bTopic/ram_free"
     private val illuminanceTopic = "$bTopic/illuminance"
     private val autoBrightTopic = "$bTopic/auto_brightness"
     private val autoMinTopic = "$autoBrightTopic/min"
@@ -716,6 +720,27 @@ class MqttBridge(
             .put("device_class", "battery_charging")
             .put("entity_category", "diagnostic")
             .put("device", bridgeDevice).toString(), retain = true, qos = 1)
+        // measurements for power and memory use; expire so a dead tablet does not keep old values
+        fun diag(key: String, name: String, topic: String, unit: String, cls: String?, icon: String?, digits: Int) {
+            val o = JSONObject()
+                .put("name", name)
+                .put("unique_id", "eglo_bridge_${bridgeId}_$key")
+                .put("state_topic", topic)
+                .put("availability_topic", avail)
+                .put("unit_of_measurement", unit)
+                .put("state_class", "measurement")
+                .put("suggested_display_precision", digits)
+                .put("expire_after", 300)
+                .put("entity_category", "diagnostic")
+                .put("device", bridgeDevice)
+            if (cls != null) o.put("device_class", cls)
+            if (icon != null) o.put("icon", icon)
+            publish("homeassistant/sensor/eglo_bridge_${bridgeId}_$key/config", o.toString(), retain = true, qos = 1)
+        }
+        diag("battery_current", "Akkustrom", batteryCurrentTopic, "mA", "current", null, 0)
+        diag("battery_voltage", "Akkuspannung", batteryVoltageTopic, "V", "voltage", null, 2)
+        diag("battery_temperature", "Akkutemperatur", batteryTempTopic, "°C", "temperature", null, 1)
+        diag("ram_free", "Freier Arbeitsspeicher", ramFreeTopic, "MB", null, "mdi:memory", 0)
         // deliberately no entity_category: a normal sensor, so lamps and other devices can follow it
         publish("homeassistant/sensor/eglo_bridge_${bridgeId}_illuminance/config",
             if (hasLightSensor()) JSONObject()
@@ -1174,6 +1199,14 @@ class MqttBridge(
     fun publishBattery(percent: Int, charging: Boolean) {
         publish(batteryTopic, percent.toString(), retain = true)
         publish(chargingTopic, if (charging) "ON" else "OFF", retain = true)
+    }
+
+    /** Once a minute; a value the tablet cannot measure is left out (its entity stays "unknown"). */
+    fun publishPower(currentMa: Int?, volts: Float?, tempC: Float?, freeMb: Int?) {
+        if (currentMa != null) publish(batteryCurrentTopic, currentMa.toString())
+        if (volts != null) publish(batteryVoltageTopic, "%.2f".format(java.util.Locale.US, volts))
+        if (tempC != null) publish(batteryTempTopic, "%.1f".format(java.util.Locale.US, tempC))
+        if (freeMb != null) publish(ramFreeTopic, freeMb.toString())
     }
 
     /** Smoothed ambient light in lux, see [AmbientLight]. */

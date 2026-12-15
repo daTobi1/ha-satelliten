@@ -76,6 +76,14 @@ class MeshManager(
         private const val MIN_RSSI = -97
         /** A paired link that delivers nothing this long (status is polled every TICK_MS) is rebuilt. */
         private const val RX_SILENT_MS = 50 * 1000L
+        /** Longest pause between connection rounds while a known lamp is on air. */
+        private const val RECONNECT_MAX_MS = 30 * 1000L
+        /**
+         * Longest pause while no known lamp advertises at all (panel without power). A round costs a
+         * full-power scan plus a 30 s connection attempt; the low-power watch scan runs in between and
+         * connects at once when the lamp is back, so the long pause only bounds the worst case.
+         */
+        private const val RECONNECT_MAX_ABSENT_MS = 5 * 60 * 1000L
     }
 
     private val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
@@ -109,6 +117,8 @@ class MeshManager(
     private var tick = 0
     private var primaryCycle = false
     private var futileScans = 0
+    /** The last connection scan saw none of the known lamps. */
+    private var noneOnAir = false
 
     private val lastSeen = HashMap<Int, Long>()
     private val online = HashSet<Int>()
@@ -271,7 +281,7 @@ class MeshManager(
             }
             val paired = connections.values.filter { it.isPaired }
             if (paired.isNotEmpty()) {
-                paired.forEach { it.send(BROADCAST, C_REQUEST_STATUS, byteArrayOf(0x10)) }
+                paired.forEach { it.send(BROADCAST, C_REQUEST_STATUS, byteArrayOf(0x10), quiet = true) }
             }
             val now = SystemClock.elapsedRealtime()
             for (id in online.toList()) {
@@ -391,6 +401,7 @@ class MeshManager(
             candidates = ArrayDeque(seen + unseen)
             attemptsForMac.clear()
             primaryCycle = true
+            noneOnAir = seen.isEmpty()
             BridgeLog.i("Im Scan gefunden: " + if (seen.isEmpty()) "keine bekannte Lampe" else
                 seen.joinToString { "${nameForMac(it)} (${scanRssi[it]})" })
             tryNextCandidate()
@@ -426,9 +437,11 @@ class MeshManager(
         while (mac != null && connections.containsKey(mac)) mac = candidates.removeFirstOrNull()
         if (mac == null) {
             if (connections.values.none { it.isPaired }) {
+                val limit = if (noneOnAir) RECONNECT_MAX_ABSENT_MS else RECONNECT_MAX_MS
+                reconnectDelay = minOf(reconnectDelay, limit)
                 BridgeLog.w("Keine Lampe erreichbar – neuer Versuch in ${reconnectDelay / 1000} s")
                 scheduleReconnect(reconnectDelay)
-                reconnectDelay = minOf(reconnectDelay * 2, 30000L)
+                reconnectDelay = minOf(reconnectDelay * 2, limit)
             }
             publishState()
             return
@@ -633,6 +646,8 @@ class MeshManager(
         if (paired.isEmpty()) {
             // no connection at all: connect straight to this lamp
             handler.removeCallbacks(reconnectRunnable)
+            noneOnAir = false
+            reconnectDelay = 5000L
             if (connecting == null && !scanning) {
                 scanRssi[mac] = rssi
                 candidates = ArrayDeque(listOf(mac))
