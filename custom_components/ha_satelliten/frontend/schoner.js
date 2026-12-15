@@ -8,6 +8,10 @@
 import { brightnessFor, currentDashboard, dashboardEntry, loadSatellites, loadSettings, onSettings, thisSatellite } from './shared.js';
 
   const W = 1280, H = 800;
+  // Standbild im dunklen Raum: unter so vielen Lux, wenn es so lange dunkel war
+  const STILL_BELOW_LUX = 3, STILL_AFTER_MS = 60000;
+  // Einbrennschutz: Versatz des Inhalts, jede Minute der nächste
+  const SHIFT_STEPS = [[0, 0], [8, 6], [-6, 8], [-8, -6], [6, -8]];
   const DEF = {
     weather: 'weather.forecast_home',
     hours: 16,
@@ -143,13 +147,11 @@ import { brightnessFor, currentDashboard, dashboardEntry, loadSatellites, loadSe
 .dim{position:absolute;left:-2000px;top:-2000px;right:-2000px;bottom:-2000px}
 .sky{pointer-events:none}
 .dim{background:#000;pointer-events:none;opacity:0;transition:opacity 4s}
-.content{animation:shift 180s ease-in-out infinite}
 @keyframes fall{to{transform:translate3d(-70px,900px,0)}}
 @keyframes snow{to{transform:translate3d(50px,880px,0)}}
 @keyframes drift{from{transform:translate3d(-560px,0,0)}to{transform:translate3d(1400px,0,0)}}
 @keyframes tw{50%{opacity:.2}}
 @keyframes glow{50%{transform:scale(1.07)}}
-@keyframes shift{50%{transform:translate3d(8px,6px,0)}}
 @keyframes fog{50%{transform:translate3d(90px,0,0)}}
 @keyframes flash{0%,91%,100%{opacity:0}92%{opacity:.34}93%{opacity:.06}94.5%{opacity:.26}96%{opacity:0}}
 .paused *{animation-play-state:paused!important}
@@ -363,7 +365,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       this._onResize = () => this._fit();
       window.addEventListener('resize', this._onResize);
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this._placeMoon());
-      this._onVis = () => this.$.root.classList.toggle('paused', document.hidden);
+      this._onVis = () => this._applyStill();
       document.addEventListener('visibilitychange', this._onVis);
       this._fit();
       this._tickId = setInterval(() => this._tick(), 5000);
@@ -657,10 +659,32 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       }
       this._liveAt = 0;
       this._renderLive();
+      this._checkStill();
       this._checkForecast();
       const day = now.toDateString();
       if (this._hass && (day !== this._histDay || Date.now() - (this._histAt || 0) > 30 * 60 * 1000)) this._loadHistory();
     }
+
+    /* Strom sparen: Laufende Animationen halten Grafikchip und Prozessor des Tablets ständig wach.
+       Im dunklen Raum sieht sie niemand, dort steht das Bild still (Wetter, Uhr und Termine
+       aktualisieren sich weiter). Sobald Licht angeht, laufen sie beim nächsten Takt wieder. Ohne
+       Lichtsensor (Pi-Display, PC) bleibt alles wie bisher. Der Schutz vor dem Einbrennen verschiebt
+       den Inhalt einmal pro Minute um ein paar Pixel, statt ihn ununterbrochen zu bewegen. */
+    _checkStill() {
+      const e = this._hass ? this._ent('illuminance') : null;
+      const lux = e ? Number(e.state) : NaN;
+      const dark = Number.isFinite(lux) && lux < STILL_BELOW_LUX;
+      if (!dark) this._darkSince = 0; else if (!this._darkSince) this._darkSince = Date.now();
+      this._still = dark && Date.now() - this._darkSince >= STILL_AFTER_MS;
+      this._applyStill();
+      const step = Math.floor(Date.now() / 60000) % SHIFT_STEPS.length;
+      if (step !== this._shiftStep && this.$.content) {
+        this._shiftStep = step;
+        const [x, y] = SHIFT_STEPS[step];
+        this.$.content.style.transform = x || y ? `translate3d(${x}px,${y}px,0)` : '';
+      }
+    }
+    _applyStill() { if (this.$) this.$.root.classList.toggle('paused', document.hidden || !!this._still); }
 
     /* Gemessene Werte des heutigen Tages (Verlauf der Wetter-Entität) für die schon vergangenen Stunden. */
     async _loadHistory() {

@@ -145,6 +145,15 @@ class KioskActivity : Activity(), KioskControl.Ui {
                 handler.proceed()
             }
 
+            // Android kills the renderer when memory runs short; unhandled, that ends the whole app
+            // (bridge and voice satellite included). Rebuild the kiosk instead.
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                val why = if (Build.VERSION.SDK_INT >= 26 && detail.didCrash()) "abgestürzt" else "von Android beendet (Speicher)"
+                BridgeLog.w("Dashboard-Browser $why – Kiosk wird neu aufgebaut")
+                ui.post { if (!isFinishing) recreate() }
+                return true
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 if (errorView.visibility == View.VISIBLE && !url.startsWith("about:")) errorView.visibility = View.GONE
             }
@@ -193,7 +202,10 @@ class KioskActivity : Activity(), KioskControl.Ui {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        if (::web.isInitialized) web.destroy()
+        if (::web.isInitialized) {
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.destroy()
+        }
         super.onDestroy()
     }
 

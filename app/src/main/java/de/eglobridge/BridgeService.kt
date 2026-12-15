@@ -122,6 +122,7 @@ class BridgeService : Service(), MeshListener {
         }
         running = true
         acquireLocks()
+        setWifiLock(cfg.voiceEnabled)
         val version = try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
         } catch (_: Exception) { "?" }
@@ -256,6 +257,7 @@ class BridgeService : Service(), MeshListener {
                     val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
                         status == android.os.BatteryManager.BATTERY_STATUS_FULL
                     if (level >= 0) mqtt?.publishBattery(level * 100 / scale.coerceAtLeast(1), charging)
+                    publishPower(i)
                 }
             } catch (_: Throwable) { }
             handler.postDelayed(this, 60 * 1000L)
@@ -356,6 +358,7 @@ class BridgeService : Service(), MeshListener {
             val on = o.optBoolean("voice_enabled")
             if (on != cfg.voiceEnabled) {
                 cfg.voiceEnabled = on
+                setWifiLock(on)
                 changed += if (on) "Sprach-Satellit an" else "Sprach-Satellit aus"
                 restart = true
             }
@@ -556,6 +559,32 @@ class BridgeService : Service(), MeshListener {
         lights?.setAvailable(meshId, false)
     }
 
+    /** Battery current, voltage, temperature and free memory: makes power and memory use measurable in HA. */
+    private fun publishPower(battery: Intent) {
+        val m = mqtt ?: return
+        val mv = battery.getIntExtra(android.os.BatteryManager.EXTRA_VOLTAGE, 0)
+        val tenths = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+        var raw: Long? = null
+        if (Build.VERSION.SDK_INT >= 21) {
+            try {
+                val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                raw = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW).toLong()
+            } catch (_: Throwable) { }
+        }
+        if (!PowerStats.valid(raw)) raw = PowerStats.readSysfs()
+        val freeMb = try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            (mi.availMem / (1024 * 1024)).toInt()
+        } catch (_: Throwable) { null }
+        m.publishPower(
+            currentMa = PowerStats.milliAmps(raw),
+            volts = if (mv > 0) PowerStats.volts(mv) else null,
+            tempC = if (tenths != Int.MIN_VALUE) tenths / 10f else null,
+            freeMb = freeMb,
+        )
+    }
+
     // ---------------------------------------------------------------- helpers
 
     @Suppress("DEPRECATION")
@@ -564,15 +593,29 @@ class BridgeService : Service(), MeshListener {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "eglobridge:bridge").also {
             it.setReferenceCounted(false); it.acquire()
         }
-        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "eglobridge:wifi").also {
-            it.setReferenceCounted(false); it.acquire()
+    }
+
+    /**
+     * Wi-Fi power saving stays on unless the voice satellite streams audio: the high-performance lock
+     * keeps the radio fully awake around the clock, which MQTT does not need.
+     */
+    @Suppress("DEPRECATION")
+    private fun setWifiLock(on: Boolean) {
+        if (on == (wifiLock != null)) return
+        if (on) {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "eglobridge:wifi").also {
+                it.setReferenceCounted(false); it.acquire()
+            }
+        } else {
+            try { wifiLock?.release() } catch (_: Throwable) { }
+            wifiLock = null
         }
     }
 
     private fun releaseLocks() {
         try { wakeLock?.release() } catch (_: Throwable) { }
-        try { wifiLock?.release() } catch (_: Throwable) { }
+        setWifiLock(false)
     }
 
     private fun createChannel() {

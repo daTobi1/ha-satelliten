@@ -106,6 +106,19 @@ async def main():
         assert sum('now' in c[1] for c in dc) == 1 and all('past' not in c[1] for c in dc[12:]), dc
         assert all(c[2] != '–' for c in dc), dc
         heads = await sc.locator('#hours .drh').evaluate_all("els => els.map(e => e.textContent)")
+        # Strom sparen: im dunklen Raum steht das Bild still, mit Licht läuft es wieder; Einbrennschutz in Schritten
+        still = await sc.evaluate('''e => { const r = e.shadowRoot.querySelector('.root'), out = [];
+            const sat = e._sat; e._sat = null; e._checkStill();
+            out.push(r.classList.contains('paused'));                                   // ohne Lichtsensor: läuft
+            e._sat = { id: 't', entities: { illuminance: 'sensor.tk_licht' } };
+            const set = (v) => { e._hass.states['sensor.tk_licht'] = Object.assign({}, e._hass.states['sensor.tk_licht'], { state: String(v) }); };
+            set(0.4); e._checkStill(); out.push(r.classList.contains('paused'));        // erst kurz dunkel: läuft
+            e._darkSince = Date.now() - 61000; e._checkStill(); out.push(r.classList.contains('paused'));  // eine Minute dunkel: steht
+            set(40); e._checkStill(); out.push(r.classList.contains('paused'));         // Licht an: läuft
+            e._sat = sat; e._darkSince = 0; e._checkStill();
+            out.push(getComputedStyle(e.shadowRoot.querySelector('#content')).animationName);
+            return out; }''')
+        print('standbild', still); assert still == [False, False, True, False, 'none'], still
         print('köpfe', heads); assert heads[0].startswith('Heute') and heads[1].startswith('Morgen') and '↑' in heads[1] and '↓' in heads[1], heads
         bb = await sc.locator('#hours').bounding_box(); await pg.screenshot(path='shots/schoner-vorhersage.png', clip={'x': bb['x'] - 6, 'y': bb['y'] - 6, 'width': bb['width'] + 12, 'height': bb['height'] + 12})
         await pg.screenshot(path='shots/schoner-ganz.png')
