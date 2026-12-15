@@ -559,6 +559,8 @@ class BridgeService : Service(), MeshListener {
         lights?.setAvailable(meshId, false)
     }
 
+    private var chargerSeen = ""
+
     /** Battery current, voltage, temperature and free memory: makes power and memory use measurable in HA. */
     private fun publishPower(battery: Intent) {
         val m = mqtt ?: return
@@ -577,6 +579,18 @@ class BridgeService : Service(), MeshListener {
             val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
             (mi.availMem / (1024 * 1024)).toInt()
         } catch (_: Throwable) { null }
+        // which charger the tablet believes it has, and how much current it allows itself to draw from it
+        val plugged = battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)
+        var limitRaw: Long? = battery.getIntExtra("max_charging_current", -1).toLong()   // hidden extra, µA
+        if (limitRaw == null || limitRaw <= 0L) limitRaw = PowerStats.readSysfsLimit()
+        val source = PowerStats.source(plugged)
+        val limitMa = PowerStats.limitMa(limitRaw)
+        m.publishCharger(source, limitMa)
+        val chargerNow = "$source|$limitMa"
+        if (chargerNow != chargerSeen) {
+            chargerSeen = chargerNow
+            BridgeLog.i("Ladegerät: $source, Ladestrom-Limit " + (limitMa?.let { "$it mA" } ?: "nicht auslesbar"))
+        }
         m.publishPower(
             currentMa = PowerStats.milliAmps(raw),
             volts = if (mv > 0) PowerStats.volts(mv) else null,

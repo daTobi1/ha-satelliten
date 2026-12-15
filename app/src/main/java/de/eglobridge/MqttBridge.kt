@@ -133,6 +133,8 @@ class MqttBridge(
     private val batteryVoltageTopic = "$bTopic/battery_voltage"
     private val batteryTempTopic = "$bTopic/battery_temperature"
     private val ramFreeTopic = "$bTopic/ram_free"
+    private val chargerSourceTopic = "$bTopic/charger_source"
+    private val chargerLimitTopic = "$bTopic/charger_limit"
     private val illuminanceTopic = "$bTopic/illuminance"
     private val autoBrightTopic = "$bTopic/auto_brightness"
     private val autoMinTopic = "$autoBrightTopic/min"
@@ -741,6 +743,16 @@ class MqttBridge(
         diag("battery_voltage", "Akkuspannung", batteryVoltageTopic, "V", "voltage", null, 2)
         diag("battery_temperature", "Akkutemperatur", batteryTempTopic, "°C", "temperature", null, 1)
         diag("ram_free", "Freier Arbeitsspeicher", ramFreeTopic, "MB", null, "mdi:memory", 0)
+        diag("charger_limit", "Ladestrom-Limit", chargerLimitTopic, "mA", "current", null, 0)
+        publish("homeassistant/sensor/eglo_bridge_${bridgeId}_charger_source/config", JSONObject()
+            .put("name", "Ladequelle")
+            .put("unique_id", "eglo_bridge_${bridgeId}_charger_source")
+            .put("state_topic", chargerSourceTopic)
+            .put("availability_topic", avail)
+            .put("icon", "mdi:power-plug")
+            .put("expire_after", 300)
+            .put("entity_category", "diagnostic")
+            .put("device", bridgeDevice).toString(), retain = true, qos = 1)
         // deliberately no entity_category: a normal sensor, so lamps and other devices can follow it
         publish("homeassistant/sensor/eglo_bridge_${bridgeId}_illuminance/config",
             if (hasLightSensor()) JSONObject()
@@ -1199,6 +1211,12 @@ class MqttBridge(
     fun publishBattery(percent: Int, charging: Boolean) {
         publish(batteryTopic, percent.toString(), retain = true)
         publish(chargingTopic, if (charging) "ON" else "OFF", retain = true)
+    }
+
+    /** What the tablet is plugged into and the charging current it negotiated (null: not readable). */
+    fun publishCharger(source: String, limitMa: Int?) {
+        publish(chargerSourceTopic, source)
+        if (limitMa != null) publish(chargerLimitTopic, limitMa.toString())
     }
 
     /** Once a minute; a value the tablet cannot measure is left out (its entity stays "unknown"). */

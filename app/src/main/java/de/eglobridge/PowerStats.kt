@@ -22,6 +22,35 @@ object PowerStats {
         return if (abs(raw) >= MICRO_FROM) (raw / 1000.0).roundToInt() else raw.toInt()
     }
 
+    /** What Android says the tablet is plugged into (BatteryManager.EXTRA_PLUGGED). */
+    fun source(plugged: Int): String = when (plugged) {
+        0 -> "keine"
+        1 -> "Netzteil"
+        2 -> "USB-Anschluss"
+        4 -> "kabellos"
+        else -> "unbekannt ($plugged)"
+    }
+
+    /**
+     * The charging current the tablet negotiated with the charger, in milliamperes. Android hands it
+     * over in microamperes; kernels that report milliamperes are recognised by the size as above.
+     */
+    fun limitMa(raw: Long?): Int? {
+        if (raw == null || raw <= 0L) return null
+        return if (raw >= MICRO_FROM) (raw / 1000.0).roundToInt() else raw.toInt()
+    }
+
+    /** Charger limit from the kernel, for tablets whose Android does not pass it on. */
+    fun readSysfsLimit(): Long? {
+        for (p in listOf("battery/current_max", "ac/current_max", "usb/current_max", "battery/input_current_limit")) {
+            try {
+                val v = File("/sys/class/power_supply/$p").readText().trim().toLongOrNull()
+                if (v != null && v > 0L) return v
+            } catch (_: Throwable) { }
+        }
+        return null
+    }
+
     fun volts(milliVolts: Int): Float = (milliVolts / 10f).roundToInt() / 100f
 
     fun readSysfs(): Long? {
