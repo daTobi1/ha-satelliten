@@ -10,6 +10,8 @@ import { brightnessFor, currentDashboard, dashboardEntry, loadSatellites, loadSe
   const W = 1280, H = 800;
   // Standbild im dunklen Raum: unter so vielen Lux, wenn es so lange dunkel war
   const STILL_BELOW_LUX = 3, STILL_AFTER_MS = 60000;
+  // So lange laufen die Animationen nach Erscheinen, Wetterwechsel oder Berührung
+  const ANIMATE_MS = 60000;
   // Einbrennschutz: Versatz des Inhalts, jede Minute der nächste
   const SHIFT_STEPS = [[0, 0], [8, 6], [-6, 8], [-8, -6], [6, -8]];
   const DEF = {
@@ -365,7 +367,10 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       this._onResize = () => this._fit();
       window.addEventListener('resize', this._onResize);
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this._placeMoon());
-      this._onVis = () => this._applyStill();
+      this._onVis = () => { if (!document.hidden) this._animate(); this._checkStill(); };
+      this._animate();
+      this._onTouch = () => { this._animate(); this._checkStill(); };
+      this.addEventListener('pointerdown', this._onTouch);
       document.addEventListener('visibilitychange', this._onVis);
       this._fit();
       this._tickId = setInterval(() => this._tick(), 5000);
@@ -378,6 +383,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
     disconnectedCallback() {
       window.removeEventListener('resize', this._onResize);
       document.removeEventListener('visibilitychange', this._onVis);
+      this.removeEventListener('pointerdown', this._onTouch);
       clearInterval(this._tickId); clearInterval(this._calId); clearInterval(this._taskId);
       clearTimeout(this._sheetTimer); clearTimeout(this._offTimer); clearTimeout(this._kalTimer);
       if (this._offSettings) this._offSettings();
@@ -667,15 +673,23 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
 
     /* Strom sparen: Laufende Animationen halten Grafikchip und Prozessor des Tablets ständig wach.
        Im dunklen Raum sieht sie niemand, dort steht das Bild still (Wetter, Uhr und Termine
-       aktualisieren sich weiter). Sobald Licht angeht, laufen sie beim nächsten Takt wieder. Ohne
-       Lichtsensor (Pi-Display, PC) bleibt alles wie bisher. Der Schutz vor dem Einbrennen verschiebt
-       den Inhalt einmal pro Minute um ein paar Pixel, statt ihn ununterbrochen zu bewegen. */
+       aktualisieren sich weiter). Auch bei Licht laufen sie nur kurz: eine Minute, wenn der Schoner
+       erscheint, das Wetter wechselt oder jemand ihn berührt – gemessen kostet der dauernd animierte
+       Schoner am Tablet mehr Strom als der Grundriss mit Kamerabild. Ohne Lichtsensor (Pi-Display, PC)
+       bleibt alles wie bisher. Der Schutz vor dem Einbrennen verschiebt den Inhalt einmal pro Minute
+       um ein paar Pixel, statt ihn ununterbrochen zu bewegen. */
+    _animate() { this._animUntil = Date.now() + ANIMATE_MS; }
     _checkStill() {
       const e = this._hass ? this._ent('illuminance') : null;
       const lux = e ? Number(e.state) : NaN;
-      const dark = Number.isFinite(lux) && lux < STILL_BELOW_LUX;
+      const sensor = Number.isFinite(lux);
+      const dark = sensor && lux < STILL_BELOW_LUX;
       if (!dark) this._darkSince = 0; else if (!this._darkSince) this._darkSince = Date.now();
-      this._still = dark && Date.now() - this._darkSince >= STILL_AFTER_MS;
+      const w = this._hass && this._cfg && this._hass.states[this._cfg.weather];
+      const cond = w ? w.state : '';
+      if (cond !== this._animCond) { this._animCond = cond; this._animate(); }
+      const rested = sensor && Date.now() >= (this._animUntil || 0);
+      this._still = rested || (dark && Date.now() - this._darkSince >= STILL_AFTER_MS);
       this._applyStill();
       const step = Math.floor(Date.now() / 60000) % SHIFT_STEPS.length;
       if (step !== this._shiftStep && this.$.content) {
