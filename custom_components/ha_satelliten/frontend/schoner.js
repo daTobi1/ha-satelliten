@@ -675,8 +675,8 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
        Im dunklen Raum sieht sie niemand, dort steht das Bild still (Wetter, Uhr und Termine
        aktualisieren sich weiter). Auch bei Licht laufen sie nur kurz: eine Minute, wenn der Schoner
        erscheint, das Wetter wechselt oder jemand ihn berührt – gemessen kostet der dauernd animierte
-       Schoner am Tablet mehr Strom als der Grundriss mit Kamerabild. Ohne Lichtsensor (Pi-Display, PC)
-       bleibt alles wie bisher. Der Schutz vor dem Einbrennen verschiebt den Inhalt einmal pro Minute
+       Schoner am Tablet mehr Strom als der Grundriss mit Kamerabild. Das gilt für jeden Satelliten, auch
+       ohne eigenen Lichtsensor (Pi-Display); nur im normalen Browser (PC) bleibt alles wie bisher. Der Schutz vor dem Einbrennen verschiebt den Inhalt einmal pro Minute
        um ein paar Pixel, statt ihn ununterbrochen zu bewegen. */
     _animate() { this._animUntil = Date.now() + ANIMATE_MS; }
     _checkStill() {
@@ -688,7 +688,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       const w = this._hass && this._cfg && this._hass.states[this._cfg.weather];
       const cond = w ? w.state : '';
       if (cond !== this._animCond) { this._animCond = cond; this._animate(); }
-      const rested = sensor && Date.now() >= (this._animUntil || 0);
+      const rested = (sensor || !!this._sat) && Date.now() >= (this._animUntil || 0);
       this._still = rested || (dark && Date.now() - this._darkSince >= STILL_AFTER_MS);
       this._applyStill();
       const step = Math.floor(Date.now() / 60000) % SHIFT_STEPS.length;
