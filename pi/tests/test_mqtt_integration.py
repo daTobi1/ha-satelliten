@@ -18,6 +18,7 @@ import pytest
 import fake_ble
 from eglo_bridge import __main__ as entry
 from eglo_bridge import connection, mesh
+from eglo_bridge import mqtt as mqtt_mod
 from eglo_bridge.config import Config, MeshDevice
 
 pytest.importorskip("amqtt")
@@ -88,6 +89,7 @@ def test_bridge_end_to_end(broker, tmp_path, monkeypatch):
     monkeypatch.setattr(connection, "GattClient", fake_ble.FakeClient)
     monkeypatch.setattr(mesh, "BleakScanner", fake_ble.FakeScanner)
     monkeypatch.setattr(mesh, "SCAN_S", 0.2)
+    monkeypatch.setattr(mqtt_mod, "STATS_FIRST_S", 0.3)
     fake_ble.LAMPS.clear()
     lamp = fake_ble.FakeLamp("AA:00:00:00:00:03", 3, rssi=-55)
     fake_ble.LAMPS[lamp.mac] = lamp
@@ -121,6 +123,13 @@ def test_bridge_end_to_end(broker, tmp_path, monkeypatch):
             info = json.loads(ha.msgs["ha_satelliten/bridge/pi_kueche/info"])
             assert info["name"] == "Pi Küche" and info["platform"] == "linux"
             assert "homeassistant/sensor/eglo_bridge_pi_kueche_state/config" in ha.msgs
+            # Messwerte wie bei den Tablets: Discovery und erster Wert kurz nach dem Start
+            ram = json.loads(ha.msgs["homeassistant/sensor/eglo_bridge_pi_kueche_ram_free/config"])
+            assert ram["state_topic"] == "ha_satelliten/bridge/pi_kueche/ram_free" and ram["expire_after"] == 300
+            cpu = json.loads(ha.msgs["homeassistant/sensor/eglo_bridge_pi_kueche_cpu_temperature/config"])
+            assert cpu["device_class"] == "temperature"
+            await _wait(lambda: "ha_satelliten/bridge/pi_kueche/ram_free" in ha.msgs)
+            assert int(ha.msgs["ha_satelliten/bridge/pi_kueche/ram_free"]) > 0
 
             # lamp connected via BLE -> owned by the Pi -> online with state
             await _wait(lambda: ha.msgs.get("ha_satelliten/light/3/availability") == "online")

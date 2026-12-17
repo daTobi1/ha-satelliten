@@ -118,10 +118,13 @@ async def main():
             e._animUntil = Date.now() - 1; e._checkStill(); out.push(r.classList.contains('paused'));   // Minute vorbei: steht auch bei Licht
             e._onTouch(); out.push(r.classList.contains('paused'));                     // Berührung: läuft wieder
             e._animCond = 'x'; e._animUntil = 0; e._checkStill(); out.push(r.classList.contains('paused'));  // Wetterwechsel: läuft
+            e._sat = { id: 'pi', entities: {} }; e._animUntil = Date.now() + 5000; e._checkStill(); out.push(r.classList.contains('paused'));  // Satellit ohne Lichtsensor (Pi): läuft zuerst
+            e._animUntil = Date.now() - 1; e._checkStill(); out.push(r.classList.contains('paused'));   // … und steht nach der Minute
+            e._sat = null; e._checkStill(); out.push(r.classList.contains('paused'));   // normaler Browser: läuft weiter
             e._sat = sat; e._darkSince = 0; e._checkStill();
             out.push(getComputedStyle(e.shadowRoot.querySelector('#content')).animationName);
             return out; }''')
-        print('standbild', still); assert still == [False, False, True, False, True, False, False, 'none'], still
+        print('standbild', still); assert still == [False, False, True, False, True, False, False, False, True, False, 'none'], still
         print('köpfe', heads); assert heads[0].startswith('Heute') and heads[1].startswith('Morgen') and '↑' in heads[1] and '↓' in heads[1], heads
         bb = await sc.locator('#hours').bounding_box(); await pg.screenshot(path='shots/schoner-vorhersage.png', clip={'x': bb['x'] - 6, 'y': bb['y'] - 6, 'width': bb['width'] + 12, 'height': bb['height'] + 12})
         await pg.screenshot(path='shots/schoner-ganz.png')

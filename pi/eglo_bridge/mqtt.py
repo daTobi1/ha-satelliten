@@ -26,7 +26,7 @@ from typing import Callable
 
 import paho.mqtt.client as paho
 
-from . import light, log
+from . import light, log, sysstats
 from .config import Config, MeshDevice
 from .lights import (EFFECT_MUSIC, EFFECT_NONE, EFFECTS, MAX_K, MIN_K, LightController, LightState,
                      parse_state)
@@ -49,6 +49,9 @@ FIRE_STRENGTH = f"{BASE}/fire_strength"
 FIRE_BRIGHT = f"{BASE}/fire_brightness"
 
 RECOMPUTE_S = 10.0
+#: Messwerte (CPU-Temperatur, freier Arbeitsspeicher): erster Wert kurz nach dem Start, dann jede Minute
+STATS_FIRST_S = 5.0
+STATS_S = 60.0
 
 #: per-lamp effect settings (key, HA name, icon, min)
 LAMP_SETTINGS = [
@@ -168,6 +171,8 @@ class MqttBridge:
         self.debug_topic = f"{t}/debug"
         self.debug_set = f"{t}/debug/set"
         self.mic_topic = f"{t}/mic"
+        self.cpu_temp_topic = f"{t}/cpu_temperature"
+        self.ram_free_topic = f"{t}/ram_free"
         #: which lamps this bridge is responsible for (per-bridge switches in HA)
         self.lamp_assign = f"{t}/lamp"
         self.all_assign = f"{t}/lamps_all"
@@ -256,6 +261,7 @@ class MqttBridge:
         self.lights.on_mic_frame = mic_frame
         self.sched.post_delayed(RECOMPUTE_S, self._recompute_tick, key="mqtt-recompute")
         self.sched.post_delayed(600.0, self._config_tick, key="mqtt-config")
+        self.sched.post_delayed(STATS_FIRST_S, self._stats_tick, key="mqtt-stats")
         self._connect(cfg)
 
     async def stop(self) -> None:
@@ -541,6 +547,18 @@ class MqttBridge:
             "value_template": "{{ value_json.device.ip }}", "json_attributes_topic": self.config_topic,
             "json_attributes_template": "{{ value_json.device | tojson }}", "availability_topic": self.avail,
             "icon": "mdi:ip-network", "entity_category": "diagnostic", "device": bdev})
+        for key, name, topic, unit, cls, icon, digits in (
+                ("cpu_temperature", "CPU-Temperatur", self.cpu_temp_topic, "°C", "temperature", None, 1),
+                ("ram_free", "Freier Arbeitsspeicher", self.ram_free_topic, "MB", None, "mdi:memory", 0)):
+            disc = {"name": name, "unique_id": f"eglo_bridge_{bid}_{key}", "state_topic": topic,
+                    "unit_of_measurement": unit, "state_class": "measurement",
+                    "suggested_display_precision": digits, "expire_after": 300,
+                    "availability_topic": self.avail, "entity_category": "diagnostic", "device": bdev}
+            if cls:
+                disc["device_class"] = cls
+            if icon:
+                disc["icon"] = icon
+            self._pub_json(f"homeassistant/sensor/eglo_bridge_{bid}_{key}/config", disc)
         if self._has_screen:
             self._publish_screen_discovery(bdev)
 
@@ -772,6 +790,15 @@ class MqttBridge:
     def _config_tick(self) -> None:
         self.publish_config()
         self.sched.post_delayed(600.0, self._config_tick, key="mqtt-config")
+
+    def _stats_tick(self) -> None:
+        """CPU-Temperatur und freier Arbeitsspeicher, jede Minute (wie die Messwerte der Tablets)."""
+        temp, ram = sysstats.cpu_temperature(), sysstats.ram_free_mb()
+        if temp is not None:
+            self._publish(self.cpu_temp_topic, f"{temp:.1f}")
+        if ram is not None:
+            self._publish(self.ram_free_topic, str(ram))
+        self.sched.post_delayed(STATS_S, self._stats_tick, key="mqtt-stats")
 
     def _recompute_tick(self) -> None:
         self._recompute()
