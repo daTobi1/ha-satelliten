@@ -128,6 +128,19 @@ async def main():
         print('köpfe', heads); assert heads[0].startswith('Heute') and heads[1].startswith('Morgen') and '↑' in heads[1] and '↓' in heads[1], heads
         bb = await sc.locator('#hours').bounding_box(); await pg.screenshot(path='shots/schoner-vorhersage.png', clip={'x': bb['x'] - 6, 'y': bb['y'] - 6, 'width': bb['width'] + 12, 'height': bb['height'] + 12})
         await pg.screenshot(path='shots/schoner-ganz.png')
+        # Einkaufsliste: lange Liste rollt (zweispaltig), Rollen hält sie offen, Abhaken geht auch weiter unten
+        await pg.evaluate("window.FAKE_SHOP_N = 30")
+        await sc.locator('#bshop').click(); await pg.wait_for_timeout(400)
+        shop = await sc.evaluate("""e => { const it = e.shadowRoot.querySelector('#items'), cs = getComputedStyle(it);
+            const sheet = e.shadowRoot.querySelector('#sheet').getBoundingClientRect(), note = e.shadowRoot.querySelector('#sheetnote').getBoundingClientRect();
+            return [it.querySelectorAll('.item').length, cs.overflowY, cs.gridTemplateColumns.split(' ').length, it.scrollHeight > it.clientHeight, note.bottom <= sheet.bottom]; }""")
+        print('einkauf', shop); assert shop == [30, 'auto', 2, True, True], shop
+        await sc.evaluate("e => { e._sheetTimer = 0; const it = e.shadowRoot.querySelector('#items'); it.scrollTop = it.scrollHeight; }"); await pg.wait_for_timeout(300)
+        assert await sc.evaluate("e => !!e._sheetTimer")   # Rollen stellt die Schließ-Uhr neu
+        await sc.locator('.item[data-uid="30"]').click(); await pg.wait_for_timeout(200)
+        assert await sc.evaluate("e => e.shadowRoot.querySelector('.item[data-uid=\"30\"]').classList.contains('bought') && e.shadowRoot.querySelector('#items').scrollTop > 0")
+        await pg.screenshot(path='shots/schoner-einkauf.png')
+        await sc.locator('#sheetx').click(); await pg.evaluate("window.FAKE_SHOP_N = 0")
         await sc.locator('#bright').click(force=True); await pg.wait_for_timeout(300)
         await pg.screenshot(path='shots/schoner-helligkeit.png')
         await sc.locator('#bauto').click(force=True); await pg.wait_for_timeout(300)
