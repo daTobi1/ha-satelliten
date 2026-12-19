@@ -272,6 +272,8 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
 .tab.on{background:#ffcf70;border-color:#ffcf70;color:#14192b}
 .items.scroll{flex-grow:1;min-height:0;overflow-y:auto;align-content:start;grid-template-columns:minmax(0,1fr);gap:10px}
 .items.scroll .item{min-height:58px}
+.items.scroll.two{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.items.scroll.two .item{min-height:64px}
 .acts.four{gap:10px}
 .acts.four .act{position:relative;flex-direction:column;justify-content:center;gap:4px;min-height:78px;padding:8px 6px;font-size:16px;text-align:center}
 .acts.four .act span.g{flex-grow:0;max-width:100%}
@@ -511,6 +513,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         const b = e.target.closest ? e.target.closest('.kd') : null;
         if (b) { this._kalSel = new Date(Number(b.dataset.t)); this._armKal(); this._renderKal(); }
       }));
+      this.$.items.addEventListener('scroll', () => this._armSheet(), { passive: true });
       this.$.items.addEventListener('click', stop((e) => {
         const b = e.target.closest ? e.target.closest('.item') : null;
         if (b) this._buy(b.dataset.uid);
@@ -1185,7 +1188,9 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       this.$.sheet.classList.add('open');
       this._armSheet();
       this.$.sheett.textContent = tasks ? 'Aufgaben' : (this._shopLists().length > 1 ? 'Einkauf' : 'Einkaufsliste');
-      this.$.items.classList.toggle('scroll', tasks);
+      this.$.items.classList.add('scroll');            // beide Listen rollen; der Einkauf bleibt zweispaltig
+      this.$.items.classList.toggle('two', !tasks);
+      this.$.items.scrollTop = 0;
       this._renderTabs();
       this.$.items.innerHTML = '';
       this.$.sheetn.textContent = 'lädt …';
@@ -1216,7 +1221,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       if (!this._items) { this.$.sheetn.textContent = ''; this.$.items.innerHTML = '<div class="msg">Die Liste konnte nicht geladen werden.</div>'; return; }
       const open = this._items.filter((i) => !i._bought).length;
       this.$.sheetn.textContent = open + ' offen';
-      const max = tasks ? 40 : 12;
+      const max = tasks ? 40 : 60;
       const shown = this._items.slice(0, max);
       const today = dayKey(new Date());
       const due = (i) => {
@@ -1231,7 +1236,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       this.$.items.innerHTML = shown.length ? shown.map((i) => `<button class="item${i._bought ? ' bought' : ''}" type="button" data-uid="${esc(i.uid)}" aria-pressed="${!!i._bought}"><span class="mk"></span><span class="nm">${esc(i.summary)}</span>${due(i)}</button>`).join('') : `<div class="msg">${tasks ? 'Keine offenen Aufgaben.' : 'Die Einkaufsliste ist leer.'}</div>`;
       this.$.sheetnote.textContent = this._items.length > max ? `Es werden die ersten ${max} von ${this._items.length} Einträgen gezeigt. Antippen hakt ab.`
         : tasks ? 'Antippen hakt eine Aufgabe ab. Überfällige stehen oben. Schließt sich nach einer Minute von selbst.'
-        : 'Antippen hakt einen Eintrag ab. Schließt sich nach 30 Sekunden von selbst.';
+        : 'Antippen hakt einen Eintrag ab. Schließt sich nach 30 Sekunden ohne Berührung von selbst.';
     }
     _buy(uid) {
       this._armSheet();

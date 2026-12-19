@@ -59,7 +59,7 @@ export function makeHass({ admin = true, lux = 3 } = {}) {
       if (msg.type === 'todo/item/list') {
         if (msg.entity_id === 'todo.my_tasks') return { items: [{ uid: 't1', summary: 'Wäsche waschen', status: 'needs_action' }, { uid: 't2', summary: 'Wäsche aufhängen', status: 'needs_action', due: '2026-11-26' }, { uid: 't3', summary: 'Abspülen', status: 'needs_action', due: '2099-01-02' }, { uid: 't4', summary: 'den Müll rausbringen', status: 'needs_action', due: '2022-08-05' }] };
         if (msg.entity_id === 'todo.liste2') return { items: [{ uid: 'u1', summary: 'Klaus B-Day', status: 'needs_action', due: '2026-11-23' }] };
-        return { items: [{ uid: '1', summary: 'Milch', status: 'needs_action' }] };
+        return { items: Array.from({ length: window.FAKE_SHOP_N || 1 }, (_, i) => ({ uid: String(i + 1), summary: i ? 'Artikel ' + (i + 1) : 'Milch', status: 'needs_action' })) };
       }
       return null;
     },
