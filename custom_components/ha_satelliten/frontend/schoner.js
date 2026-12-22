@@ -21,6 +21,7 @@ import { brightnessFor, currentDashboard, dashboardEntry, loadSatellites, loadSe
     calendars: null,
     calendar_colors: null,
     todo: 'todo.einkaufsliste',
+    meal_calendar: '',
     tasks: [],
     task_names: {},
     shopping: [],
@@ -230,6 +231,10 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
 .phead .su{font-size:16px;color:#aeb9cf;margin-left:auto;text-align:right}
 .kbtn{width:52px;height:52px;flex-shrink:0;border-radius:50%;background:#1a2238;border:1px solid #2c3550;display:flex;align-items:center;justify-content:center;color:#ffcf70}
 .list{display:flex;flex-direction:column;gap:14px}
+.meal{display:flex;align-items:center;gap:14px;min-height:44px;padding:8px 14px;border-radius:14px;background:rgba(255,207,112,.12);font-size:22px}
+.meal svg{flex-shrink:0}
+.meal .ml{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#ffcf70;flex-shrink:0}
+.meal .mt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ev{display:grid;grid-template-columns:96px 14px 1fr;gap:16px;align-items:start;min-height:30px}
 .ev .tm{font-size:22px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ev .dot{width:10px;height:10px;margin-top:9px;border-radius:50%;border:2px solid currentColor}
@@ -600,7 +605,35 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
     _calendarIds() {
       const c = this._cfg.calendars;
       if (Array.isArray(c) && c.length) return c;
-      return Object.keys(this._hass.states).filter((id) => id.startsWith('calendar.')).sort();
+      // Kalender der Mealie-Integration sind Essensplan, keine Termine
+      return Object.keys(this._hass.states).filter((id) => id.startsWith('calendar.') && !id.startsWith('calendar.mealie_')).sort();
+    }
+
+    /* Kalender mit dem Abendessen aus dem Essensplan (Mealie); '' = keiner. */
+    _mealCalendar() {
+      const m = this._cfg.meal_calendar;
+      if (m) return this._hass.states[m] ? m : '';
+      return ['calendar.mealie_abendessen', 'calendar.mealie_dinner'].find((id) => this._hass.states[id]) || '';
+    }
+
+    /* Gericht von heute und morgen: { today, tomorrow } mit Titel oder ''. */
+    async _fetchMeals(start) {
+      const id = this._mealCalendar();
+      const out = { today: '', tomorrow: '' };
+      if (!id) return out;
+      try {
+        const end = new Date(start.getTime() + 2 * 86400000);
+        const list = await this._hass.callApi('GET', `calendars/${id}?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`);
+        const next = new Date(start.getTime() + 86400000);
+        for (const ev of list || []) {
+          const allDay = !!(ev.start && ev.start.date && !ev.start.dateTime);
+          const s = allDay ? new Date(ev.start.date + 'T00:00:00') : new Date(ev.start.dateTime || ev.start);
+          if (isNaN(s) || !ev.summary) continue;
+          const k = s < next ? 'today' : 'tomorrow';
+          if (s >= start && !out[k]) out[k] = ev.summary;
+        }
+      } catch (e) { /* Essensplan ist Zugabe: ohne ihn bleibt die Zeile weg */ }
+      return out;
     }
 
     /* Termine aller gewählten Kalender im Zeitraum, mit Kalender und dessen Farbe. */
@@ -628,9 +661,10 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       const hass = this._hass;
       if (!hass || !this.isConnected) return;
       this._hasCal = this._calendarIds().length > 0;
-      if (!this._hasCal) { this._events = []; this._renderPlan(); return; }
       const start = new Date(); start.setHours(0, 0, 0, 0);
-      this._events = await this._fetchEvents(start, new Date(start.getTime() + 2 * 86400000));
+      const meals = this._fetchMeals(start);
+      if (!this._hasCal) { this._events = []; this._meals = await meals; this._renderPlan(); return; }
+      [this._events, this._meals] = await Promise.all([this._fetchEvents(start, new Date(start.getTime() + 2 * 86400000)), meals]);
       this._renderPlan();
       if (this.$ && this.$.kal.classList.contains('open')) this._loadKal();
     }
@@ -915,7 +949,9 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         const diff = Math.round((e.start - now) / 60000);
         return diff < 60 ? `in ${diff} Min.` : `in ${Math.floor(diff / 60)} Std. ${diff % 60} Min.`;
       };
-      const max = evening ? 3 : 6;
+      const meals = this._meals || {};
+      const mealRow = (t) => `<div class="meal"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffcf70" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8M4.500 3v4.500a2.500 2.500 0 0 0 5 0V3M7 11v10M17 3c-1.700 1.500-2.500 3.500-2.500 6s.8 3.500 2.500 4v8"/></svg><span class="ml">Essen</span><span class="mt">${esc(t)}</span></div>`;
+      const max = (evening ? 3 : 6) - (meals.today ? 1 : 0);
       // Vergangene bleiben durchgestrichen stehen; ist es zu voll, fallen zuerst die ältesten vergangenen weg
       let list = today;
       if (list.length > max) {
@@ -931,6 +967,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       if (this._hasCal === undefined) html = '';
       else if (!this._hasCal) html = '<div class="msg">Noch kein Kalender verbunden. Sobald in Home Assistant ein Kalender eingerichtet ist, erscheinen hier die Termine.</div>';
       else if (!list.length) html = `<div class="msg">${evening && today.length ? 'Für heute steht nichts mehr an.' : 'Heute keine Termine.'}</div>`;
+      if (meals.today && this._hasCal !== undefined) html = mealRow(meals.today) + html;
       const ph = this._phase();
       this.$.ptitle.textContent = evening ? (ph === 'Nacht' ? 'Heute Nacht' : 'Heute Abend') : 'Heute';
       const pastN = today.filter(isPast).length;
@@ -947,10 +984,12 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         // aufgeklappt: „Morgen“ nimmt den Platz von „Heute“ ein und zeigt alle Termine
         const maxT = 7;
         th = `<div class="th"><div class="tt1">Morgen</div><div class="ts">${esc(wd)}${wTom ? ' · ' + esc(wTom) : ''}</div>${chev(false)}</div>`
+          + (meals.tomorrow ? mealRow(meals.tomorrow) : '')
           + `<div class="list" style="gap:10px">${tomo.slice(0, maxT).map((e) => row(e, 'tom', tomSub(e, e.where), tomorrow)).join('')}</div>`
           + (tomo.length > maxT ? `<div class="note">+ ${tomo.length - maxT} weitere</div>` : '');
       } else if (evening) {
         th = `<div class="th"><div class="tt1">Morgen</div><div class="ts">${esc(wd)}${wTom ? ' · ' + esc(wTom) : ''}</div>${tomo.length > 4 ? chev(true) : ''}</div>`;
+        if (meals.tomorrow) th += mealRow(meals.tomorrow);
         if (this._hasCal) th += tomo.length ? `<div class="list" style="gap:10px">${tomo.slice(0, 4).map((e) => row(e, 'tom', tomSub(e, ''), tomorrow)).join('')}</div>${tomo.length > 4 ? `<div class="note">+ ${tomo.length - 4} weitere</div>` : ''}` : '<div class="line">Keine Termine.</div>';
       } else {
         const first = tomo.find((e) => !e.allDay && e.start >= tomorrow) || tomo.find((e) => !e.allDay) || tomo[0];
@@ -958,6 +997,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         if (this._hasCal) parts.push(tomo.length ? `${tomo.length} ${tomo.length === 1 ? 'Termin' : 'Termine'}` : 'keine Termine');
         if (first) parts.push(first.allDay ? first.title : first.start < tomorrow ? `${first.title} bis ${until(first, tomorrow)}` : `erster um ${hm(first.start)} ${first.title}`);
         if (wTom) parts.push(wTom);
+        if (meals.tomorrow) parts.push('Essen: ' + meals.tomorrow);
         th = `<div class="lblrow"><div class="lbl">Morgen · ${esc(wd)}</div>${canOpen ? chev(true) : ''}</div><div class="line">${esc(parts.join(' · '))}</div>`;
       }
       // „Morgen“ lässt sich antippen, wenn mehr zu sehen ist (Abends ab 5 Terminen, tagsüber ab einem)
