@@ -22,6 +22,10 @@ import { brightnessFor, currentDashboard, dashboardEntry, loadSatellites, loadSe
     calendar_colors: null,
     todo: 'todo.einkaufsliste',
     meal_calendar: '',
+    meal_entry: '',
+    meal_persons: 'input_number.essensplan_personen',
+    recipe_step: 'input_number.rezept_schritt',
+    recipe_current: 'input_text.rezept_aktuell',
     tasks: [],
     task_names: {},
     shopping: [],
@@ -231,7 +235,18 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
 .phead .su{font-size:16px;color:#aeb9cf;margin-left:auto;text-align:right}
 .kbtn{width:52px;height:52px;flex-shrink:0;border-radius:50%;background:#1a2238;border:1px solid #2c3550;display:flex;align-items:center;justify-content:center;color:#ffcf70}
 .list{display:flex;flex-direction:column;gap:14px}
-.meal{display:flex;align-items:center;gap:14px;min-height:44px;padding:8px 14px;border-radius:14px;background:rgba(255,207,112,.12);font-size:22px}
+.meal{display:flex;align-items:center;gap:14px;min-height:44px;padding:8px 14px;border-radius:14px;background:rgba(255,207,112,.12);font-size:22px;border:0;color:inherit;font-family:inherit;width:100%;text-align:left;cursor:pointer}
+.meal .go{margin-left:auto;flex-shrink:0;opacity:.7}
+.rzt{font-size:30px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rzb{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:16px;font-size:20px;line-height:1.4;padding-right:6px}
+.rzh{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#ffcf70}
+.rzi{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 28px;margin:0;padding:0;list-style:none}
+.rzi li{display:grid;grid-template-columns:104px 1fr;gap:12px}
+.rzi b{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:#ffcf70;font-weight:600}
+.rzs{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px}
+.rzs li{display:grid;grid-template-columns:34px 1fr;gap:12px;padding:8px 10px;border-radius:12px}
+.rzs li i{font-style:normal;color:#aeb9cf;font-variant-numeric:tabular-nums;text-align:right}
+.rzs li.cur{background:rgba(255,207,112,.14);outline:1px solid #ffcf70}
 .meal svg{flex-shrink:0}
 .meal .ml{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#ffcf70;flex-shrink:0}
 .meal .mt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -467,6 +482,13 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
      <div class="items" id="items"></div>
      <div style="margin-top:auto;font-size:16px;color:#aeb9cf" id="sheetnote">Antippen hakt einen Eintrag ab. Schließt sich nach 30 Sekunden von selbst.</div>
     </div>
+    <div class="sheet" id="rz">
+     <div class="sh">
+      <div style="display:flex;align-items:baseline;gap:14px;min-width:0"><div class="rzt" id="rzt"></div><div style="font-size:16px;color:#aeb9cf;white-space:nowrap" id="rzn"></div></div>
+      <button class="x" id="rzx" type="button" aria-label="Rezept schließen"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+     </div>
+     <div class="rzb" id="rzb"></div>
+    </div>
    </div>
   </div>
   <div class="dim" id="dim"></div>
@@ -494,7 +516,11 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       this.$.hours.addEventListener('click', stop(() => { if (this._cfg.weather_path) navigate(this._cfg.weather_path); else this._moreInfo(this._cfg.weather); }));
       this.$.bshop.addEventListener('click', stop(() => this._openSheet()));
       this.$.btask.addEventListener('click', stop(() => this._openTasks()));
-      this.$.tomo.addEventListener('click', stop(() => this._toggleTomo()));
+      this.$.tomo.addEventListener('click', stop((e) => { const m = e.target.closest ? e.target.closest('.meal') : null; if (m) this._openMeal(m.dataset.meal); else this._toggleTomo(); }));
+      this.$.today.addEventListener('click', (e) => { const m = e.target.closest ? e.target.closest('.meal') : null; if (m) { e.stopPropagation(); this._openMeal(m.dataset.meal); } });
+      this.$.rzx.addEventListener('click', stop(() => this._closeMeal()));
+      this.$.rz.addEventListener('click', (e) => { e.stopPropagation(); this._armMeal(); });
+      this.$.rzb.addEventListener('scroll', () => this._armMeal(), { passive: true });
       this.$.tabs.addEventListener('click', stop((e) => {
         const b = e.target.closest ? e.target.closest('.tab') : null;
         if (b) { if (this._sheetMode === 'tasks') this._taskList = b.dataset.id; else this._shopList = b.dataset.id; this._armSheet(); this._loadSheet(); }
@@ -950,7 +976,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         return diff < 60 ? `in ${diff} Min.` : `in ${Math.floor(diff / 60)} Std. ${diff % 60} Min.`;
       };
       const meals = this._meals || {};
-      const mealRow = (t) => `<div class="meal"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffcf70" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8M4.500 3v4.500a2.500 2.500 0 0 0 5 0V3M7 11v10M17 3c-1.700 1.500-2.500 3.500-2.500 6s.8 3.500 2.500 4v8"/></svg><span class="ml">Essen</span><span class="mt">${esc(t)}</span></div>`;
+      const mealRow = (t, which) => `<button class="meal" type="button" data-meal="${which}" aria-label="Rezept ${esc(t)} öffnen"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffcf70" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8M4.500 3v4.500a2.500 2.500 0 0 0 5 0V3M7 11v10M17 3c-1.700 1.500-2.500 3.500-2.500 6s.8 3.500 2.500 4v8"/></svg><span class="ml">Essen</span><span class="mt">${esc(t)}</span><svg class="go" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffcf70" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>`;
       const max = (evening ? 3 : 6) - (meals.today ? 1 : 0);
       // Vergangene bleiben durchgestrichen stehen; ist es zu voll, fallen zuerst die ältesten vergangenen weg
       let list = today;
@@ -967,7 +993,7 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
       if (this._hasCal === undefined) html = '';
       else if (!this._hasCal) html = '<div class="msg">Noch kein Kalender verbunden. Sobald in Home Assistant ein Kalender eingerichtet ist, erscheinen hier die Termine.</div>';
       else if (!list.length) html = `<div class="msg">${evening && today.length ? 'Für heute steht nichts mehr an.' : 'Heute keine Termine.'}</div>`;
-      if (meals.today && this._hasCal !== undefined) html = mealRow(meals.today) + html;
+      if (meals.today && this._hasCal !== undefined) html = mealRow(meals.today, 'today') + html;
       const ph = this._phase();
       this.$.ptitle.textContent = evening ? (ph === 'Nacht' ? 'Heute Nacht' : 'Heute Abend') : 'Heute';
       const pastN = today.filter(isPast).length;
@@ -984,12 +1010,12 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         // aufgeklappt: „Morgen“ nimmt den Platz von „Heute“ ein und zeigt alle Termine
         const maxT = 7;
         th = `<div class="th"><div class="tt1">Morgen</div><div class="ts">${esc(wd)}${wTom ? ' · ' + esc(wTom) : ''}</div>${chev(false)}</div>`
-          + (meals.tomorrow ? mealRow(meals.tomorrow) : '')
+          + (meals.tomorrow ? mealRow(meals.tomorrow, 'tomorrow') : '')
           + `<div class="list" style="gap:10px">${tomo.slice(0, maxT).map((e) => row(e, 'tom', tomSub(e, e.where), tomorrow)).join('')}</div>`
           + (tomo.length > maxT ? `<div class="note">+ ${tomo.length - maxT} weitere</div>` : '');
       } else if (evening) {
         th = `<div class="th"><div class="tt1">Morgen</div><div class="ts">${esc(wd)}${wTom ? ' · ' + esc(wTom) : ''}</div>${tomo.length > 4 ? chev(true) : ''}</div>`;
-        if (meals.tomorrow) th += mealRow(meals.tomorrow);
+        if (meals.tomorrow) th += mealRow(meals.tomorrow, 'tomorrow');
         if (this._hasCal) th += tomo.length ? `<div class="list" style="gap:10px">${tomo.slice(0, 4).map((e) => row(e, 'tom', tomSub(e, ''), tomorrow)).join('')}</div>${tomo.length > 4 ? `<div class="note">+ ${tomo.length - 4} weitere</div>` : ''}` : '<div class="line">Keine Termine.</div>';
       } else {
         const first = tomo.find((e) => !e.allDay && e.start >= tomorrow) || tomo.find((e) => !e.allDay) || tomo[0];
@@ -1013,6 +1039,85 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
         this.$.tomo.setAttribute('aria-expanded', this._tomoOpen ? 'true' : 'false');
         this._tomoTappable = tappable;
       }
+    }
+
+    /* ---------- Rezept aus dem Essensplan ---------- */
+
+    async _mealEntry() {
+      if (this._cfg.meal_entry) return this._cfg.meal_entry;
+      if (this._mealEntryId) return this._mealEntryId;
+      const hass = this._hass;
+      try { const r = await hass.callWS({ type: 'config/entity_registry/get', entity_id: this._mealCalendar() }); if (r && r.config_entry_id) this._mealEntryId = r.config_entry_id; } catch (e) { /* nächster Weg */ }
+      if (!this._mealEntryId) { try { const l = await hass.callWS({ type: 'config_entries/get', domain: 'mealie' }); if (l && l[0]) this._mealEntryId = l[0].entry_id; } catch (e) { /* ohne Eintrag kein Rezept */ } }
+      return this._mealEntryId || '';
+    }
+
+    _armMeal() { clearTimeout(this._mealTimer); this._mealTimer = setTimeout(() => this._closeMeal(), 30 * 60000); }
+    _closeMeal() { clearTimeout(this._mealTimer); clearInterval(this._mealTick); this._rz = null; if (this.$) this.$.rz.classList.remove('open'); }
+
+    async _openMeal(which) {
+      const day = new Date(); day.setHours(0, 0, 0, 0); if (which === 'tomorrow') day.setDate(day.getDate() + 1);
+      const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+      const title = (this._meals || {})[which] || 'Rezept';
+      const token = this._mealTok = (this._mealTok || 0) + 1;
+      this._rz = null;
+      this.$.rzt.textContent = title; this.$.rzn.textContent = '';
+      this.$.rzb.innerHTML = '<div class="msg">lädt …</div>';
+      this.$.rz.classList.add('open'); this._armMeal();
+      const fail = (t) => { if (token === this._mealTok) this.$.rzb.innerHTML = `<div class="msg">${esc(t)}</div>`; };
+      const entry = await this._mealEntry();
+      if (!entry) return fail('Der Essensplan ist gerade nicht erreichbar.');
+      const svc = async (name, data) => { const r = await this._hass.callService('mealie', name, Object.assign({ config_entry_id: entry }, data), undefined, false, true); return (r && r.response) || {}; };
+      try {
+        const plan = (await svc('get_mealplan', { start_date: iso, end_date: iso })).mealplan || [];
+        const ok = (p) => p.recipe || p.title;
+        const pick = plan.find((p) => p.entry_type === 'dinner' && ok(p)) || plan.find(ok);
+        if (token !== this._mealTok) return;
+        if (!pick) return fail('Für diesen Tag steht nichts im Essensplan.');
+        if (!pick.recipe) { this.$.rzt.textContent = pick.title; return fail(pick.description || 'Zu diesem Eintrag gibt es kein Rezept.'); }
+        const rz = (await svc('get_recipe', { recipe_id: pick.recipe.recipe_id })).recipe;
+        if (token !== this._mealTok) return;
+        if (!rz) return fail('Das Rezept konnte nicht geladen werden.');
+        this._rz = rz; this._rzSig = null;
+        this._renderMeal();
+        clearInterval(this._mealTick);
+        this._mealTick = setInterval(() => this._renderMeal(), 2000);
+      } catch (e) { fail('Das Rezept konnte nicht geladen werden.'); }
+    }
+
+    /* Zutaten mit Mengen stehen oben, darunter die Schritte. Vorgelesen werden nur die Schritte;
+       der Schritt, den der Sprachassistent gerade vorliest, ist hervorgehoben. */
+    _renderMeal() {
+      const rz = this._rz; if (!rz || !this.$) return;
+      const st = this._hass.states;
+      const pe = st[this._cfg.meal_persons];
+      const serv = rz.recipe_servings > 0 ? rz.recipe_servings : 0;
+      const pers = pe && Number(pe.state) >= 1 ? Math.round(Number(pe.state)) : serv;
+      const f = serv && pers ? pers / serv : 1;
+      const cur = st[this._cfg.recipe_current] && st[this._cfg.recipe_current].state === rz.recipe_id ? Math.round(Number((st[this._cfg.recipe_step] || {}).state) || 0) : 0;
+      const sig = rz.recipe_id + '|' + f + '|' + cur;
+      if (sig === this._rzSig) return;
+      const first = this._rzSig == null || !this._rzSig.startsWith(rz.recipe_id + '|' + f + '|');
+      this._rzSig = sig;
+      const num = (q) => String(Math.round(q * 100) / 100).replace('.', ',');
+      const units = /^(g|kg|ml|l|cl|EL|TL|Stk|Stück|Stange|Stangen|Dose|Dosen|Bund|Prise|Prisen|Zweig|Zweige|Pck|Packung|Becher|Kopf|Scheibe|Scheiben|Zehe|Zehen|Msp)\.?\s+(.+)$/;
+      const ings = (rz.ingredients || []).map((i) => {
+        const t = String(i.display || i.note || '').replace(/\((n|e|en)\)/g, '').trim();
+        if (!t) return '';
+        const m = /^(\d+(?:[.,]\d+)?|\d+\s*\/\s*\d+)\s+(.*)$/.exec(t);
+        if (!m) return `<li><b></b><span>${esc(t)}</span></li>`;
+        const raw = m[1].replace(/\s/g, '');
+        const q = raw.includes('/') ? Number(raw.split('/')[0]) / Number(raw.split('/')[1]) : Number(raw.replace(',', '.'));
+        const u = units.exec(m[2]);
+        return `<li><b>${esc(num(q * f) + (u ? ' ' + u[1] : ''))}</b><span>${esc(u ? u[2] : m[2])}</span></li>`;
+      }).join('');
+      const steps = (rz.instructions || []).filter((x) => x.text).map((x, n) => `<li class="${n + 1 === cur ? 'cur' : ''}"><i>${n + 1}</i><span>${esc(x.text)}</span></li>`).join('');
+      this.$.rzt.textContent = rz.name || 'Rezept';
+      this.$.rzn.textContent = pers ? `für ${pers} ${pers === 1 ? 'Person' : 'Personen'}` : '';
+      const top = this.$.rzb.scrollTop;
+      this.$.rzb.innerHTML = `<div class="rzh">Zutaten</div><ul class="rzi">${ings}</ul><div class="rzh">Zubereitung</div><ol class="rzs">${steps || '<li><i></i><span>Zu diesem Rezept sind keine Schritte hinterlegt.</span></li>'}</ol>`;
+      if (first) this.$.rzb.scrollTop = 0;
+      else { this.$.rzb.scrollTop = top; const c = this.$.rzb.querySelector('.cur'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest' }); }
     }
 
     _toggleTomo() {
