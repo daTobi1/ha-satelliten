@@ -655,8 +655,9 @@ button:focus-visible{outline:2px solid #ffcf70;outline-offset:3px}
           const allDay = !!(ev.start && ev.start.date && !ev.start.dateTime);
           const s = allDay ? new Date(ev.start.date + 'T00:00:00') : new Date(ev.start.dateTime || ev.start);
           if (isNaN(s) || !ev.summary) continue;
-          const k = s < next ? 'today' : 'tomorrow';
-          if (s >= start && !out[k]) out[k] = ev.summary;
+          // nur genau heute und morgen: ganztägige Einträge des Folgetags liefert Home Assistant im Zeitraum mit
+          const k = sameDay(s, start) ? 'today' : sameDay(s, next) ? 'tomorrow' : '';
+          if (k && !out[k]) out[k] = ev.summary;
         }
       } catch (e) { /* Essensplan ist Zugabe: ohne ihn bleibt die Zeile weg */ }
       return out;
